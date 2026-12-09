@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1220" />
+  <title>训练数据中心</title>
+  <link rel="stylesheet" href="/static/css/admin-training.css" />
+</head>
+<body>
+  <section id="gate" class="hidden">
+    <div class="gate-card">
+      <h1>训练数据中心</h1>
+      <p id="gate-message">请先登录唯一管理员账号。</p>
+      <a class="primary-link" href="/admin">前往后台登录</a>
+    </div>
+  </section>
+
+  <div id="console" class="hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <span class="logo">TR</span>
+        <div>训练数据中心<small>Training Console</small></div>
+      </div>
+      <nav class="nav">
+        <div class="group">概览监控</div>
+        <button type="button" class="nav-item active" data-view="overview">概览</button>
+        <button type="button" class="nav-item" data-view="monitor">模型监控</button>
+        <div class="group">数据准备</div>
+        <button type="button" class="nav-item" data-view="feedback">反馈核实</button>
+        <button type="button" class="nav-item" data-view="samples">样本库</button>
+        <button type="button" class="nav-item" data-view="datasets">数据版本</button>
+        <div class="group">训练发布</div>
+        <button type="button" class="nav-item" data-view="jobs">训练任务</button>
+        <button type="button" class="nav-item" data-view="models">模型档案</button>
+        <div class="group">其他</div>
+        <a class="nav-item" href="/admin">评价台后台</a>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="admin-name" class="who">—</span>
+      </div>
+    </aside>
+    <div class="backdrop" id="backdrop"></div>
+
+    <div class="workspace">
+      <header class="topbar">
+        <button class="ghost menu-btn" id="nav-toggle" type="button">菜单</button>
+        <div class="page-head">
+          <h1 id="page-title">概览</h1>
+          <p id="page-sub">基线样本、类别分档与数据版本概览；基线未导入时显示待导入状态</p>
+        </div>
+        <button class="ghost" id="refresh" type="button">刷新</button>
+      </header>
+      <div id="view-error" class="status-line warn hidden"></div>
+      <main>
+        <section data-panel="overview">
+          <div id="overview-empty" class="empty hidden">基线尚未导入。导入完成后这里会展示样本、来源和分档分布。</div>
+          <div class="stat-row" id="stat-cards"></div>
+          <div class="panel"><h2>下一步</h2><div id="overview-next" class="next-steps"></div></div>
+          <div class="panel"><h2>类别分布</h2><div id="chart-category" class="bars"></div></div>
+          <div class="panel"><h2>原始分类分布（保留石膏等原始细分）</h2><div id="chart-category-raw" class="bars"></div></div>
+          <div class="panel"><h2>八档分布</h2><div id="chart-label" class="bars"></div></div>
+          <div class="panel"><h2>来源 / 划分 / 质量</h2><div id="chart-meta" class="bars"></div></div>
+          <div class="panel"><h2>类别 × 八档</h2><div id="matrix-wrap" class="table-wrap"></div></div>
+          <div class="panel"><h2>数据版本与模型档案</h2><div id="overview-lists" class="mini-list"></div></div>
+        </section>
+
+        <section data-panel="samples" class="hidden">
+          <div class="panel">
+            <form class="filters" id="sample-filters" novalidate>
+              <select data-filter="category"><option value="">全部类别</option></select>
+              <select data-filter="label"><option value="">全部八档</option></select>
+              <select data-filter="source_group"><option value="">全部来源</option></select>
+              <select data-filter="origin">
+                <option value="">全部类型</option><option value="baseline">初始清单</option><option value="feedback">平台反馈</option>
+              </select>
+              <select data-filter="split"><option value="">全部划分</option></select>
+              <select data-filter="eligible">
+                <option value="">全部资格</option><option value="true">可训练</option><option value="false">不可训练</option>
+              </select>
+              <select data-filter="quality_status">
+                <option value="">全部质量</option><option value="valid">valid</option><option value="unclassified">unclassified</option>
+                <option value="invalid">invalid</option><option value="disputed">disputed</option><option value="excluded">excluded</option>
+              </select>
+              <input type="search" data-filter="q" placeholder="搜索样本 ID / 文件名" maxlength="200" />
+              <button type="submit" id="filter-apply" class="primary">筛选</button>
+              <button type="button" id="filter-reset" class="ghost">重置</button>
+            </form>
+            <div class="selection-bar" id="selection-bar">
+              <button type="button" id="btn-select-mode" class="ghost">进入选样</button>
+              <span id="selection-count">已选 0 条（跨页保留）</span>
+              <span class="sel-actions">
+                <button type="button" id="sel-page" class="ghost">本页全选</button>
+                <button type="button" id="sel-all" class="ghost">选择筛选内可训练样本</button>
+                <button type="button" id="sel-preview" class="ghost">预览分布</button>
+                <button type="button" id="sel-clear" class="ghost">清空选择</button>
+                <button type="button" id="btn-publish-open" class="primary" disabled>发布数据版本</button>
+              </span>
+            </div>
+            <div class="panel" id="selection-ref">
+              <label>参照版本（可选；用于增量比较，也记录为新版本的父版本，不会自动加入其样本）：
+                <select id="sel-reference"><option value="">自动参照</option></select>
+              </label>
+              <div id="changes-info" class="status-line"></div>
+              <div class="row">
+                <button type="button" id="sel-unseen" class="ghost hidden">选择未收录可训练标注</button>
+                <span id="sel-unseen-why" class="status-line"></span>
+              </div>
+            </div>
+            <div id="selection-preview" class="panel hidden"></div>
+            <div id="publish-panel" class="panel hidden">
+              <h2>发布数据版本</h2>
+              <ol class="steps">
+                <li>1. 选样（当前已选 <b id="pub-count">0</b> 条）</li>
+                <li>2. 核对上方分布预览</li>
+                <li>3. 冻结为不可变版本</li>
+              </ol>
+              <div id="pub-preview-stale" class="warn-box hidden">选择已变化，请重新预览后再发布。</div>
+              <p class="hint">冻结当前选中的样本与标注；发布不等于启动训练。</p>
+              <div class="publish-grid">
+                <label>版本名称<input id="pub-name" maxlength="100" placeholder="例如 v1-feedback" /></label>
+                <label>划分方式
+                  <select id="pub-mode">
+                    <option value="preserve">保留 B0 原划分，新样本按组分配</option>
+                    <option value="stratified_hash">整组哈希重分（比例为目标值，不保证精确配额）</option>
+                  </select>
+                </label>
+                <label>train 比例<input id="pub-train" type="number" min="0" max="1" step="0.05" value="0.8" /></label>
+                <label>val 比例<input id="pub-val" type="number" min="0" max="1" step="0.05" value="0.1" /></label>
+                <label>test 比例<input id="pub-test" type="number" min="0" max="1" step="0.05" value="0.1" /></label>
+                <label>随机种子<input id="pub-seed" type="number" min="0" max="4294967295" step="1" value="42" /></label>
+              </div>
+              <label class="check-line">
+                <input id="pub-protect" type="checkbox" checked /> 保护 B0 测试集不重分
+              </label>
+              <p id="pub-protect-warn" class="warn hidden">取消勾选会重新划分历史测试集，与既有评估报告失去可比性。</p>
+              <p class="status-line">目标比例仅为划分意图，实际划分以冻结后版本为准。</p>
+              <div class="form-msg" id="publish-msg"></div>
+              <div class="btn-row">
+                <button type="button" id="btn-publish" class="primary" disabled>确认发布（仅冻结，不训练）</button>
+                <button type="button" id="btn-publish-cancel" class="ghost">取消</button>
+              </div>
+            </div>
+            <div class="status-line" id="samples-status"></div>
+            <div class="sample-grid" id="sample-grid"></div>
+            <div class="pager">
+              <button type="button" id="page-prev" class="ghost">上一页</button>
+              <span id="page-info"></span>
+              <button type="button" id="page-next" class="ghost">下一页</button>
+            </div>
+          </div>
+        </section>
+
+        <section data-panel="datasets" class="hidden">
+          <div class="panel"><h2>数据集版本</h2><div id="datasets-list" class="mini-list"></div></div>
+        </section>
+
+        <section data-panel="models" class="hidden">
+          <div id="lifecycle-root"></div>
+          <div class="panel"><h2>模型档案</h2><div id="models-list" class="mini-list"></div></div>
+        </section>
+
+        <section data-panel="monitor" class="hidden">
+          <div id="monitor-content"></div>
+        </section>
+
+        <section data-panel="feedback" class="hidden">
+          <div class="fb-layout">
+            <div class="panel fb-list-col">
+              <div class="filters" id="feedback-filters">
+                <select id="fb-state">
+                  <option value="">全部状态</option>
+                  <option value="pending">待核实</option>
+                  <option value="accepted">已采纳</option>
+                  <option value="corrected">已更正</option>
+                  <option value="excluded">已排除</option>
+                  <option value="disputed">有争议</option>
+                </select>
+                <select id="fb-deployment"><option value="">全部部署</option></select>
+                <button type="button" id="fb-apply" class="primary">筛选</button>
+              </div>
+              <div class="status-line" id="feedback-status"></div>
+              <div class="mini-list" id="feedback-list"></div>
+              <div class="pager">
+                <button type="button" id="fb-prev" class="ghost">上一页</button>
+                <span id="fb-page-info"></span>
+                <button type="button" id="fb-next" class="ghost">下一页</button>
+              </div>
+            </div>
+            <div class="panel hidden fb-detail-col" id="feedback-detail"></div>
+          </div>
+        </section>
+
+        <section data-panel="jobs" class="hidden">
+          <div class="panel">
+            <h2>训练任务</h2>
+            <div id="trainer-status" class="status-line"></div>
+            <p id="job-options-msg" class="form-msg"></p>
+            <details id="jobs-create">
+              <summary>新建训练/评估任务（手动提交，不会自动训练）</summary>
+              <div class="form-section"><h3>1. 已发布数据版本</h3>
+                <select id="job-dataset"><option value="">选择已发布数据版本</option></select>
+                <div id="job-dataset-hint" class="status-line"></div>
+              </div>
+              <div class="form-section"><h3>2. 初始模型</h3>
+                <select id="job-model"><option value="">选择初始模型</option></select>
+              </div>
+              <div class="form-section"><h3>3. 执行模式</h3>
+                <select id="job-mode">
+                  <option value="train">训练 + 评估</option>
+                  <option value="evaluate">仅评估</option>
+                </select>
+                <p id="job-eval-hint" class="status-line"></p>
+              </div>
+              <div class="form-section"><h3>4. 训练参数</h3>
+                <div id="job-recipe-fields"></div>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="job-submit" class="primary">提交任务</button>
+                <span id="job-submit-why" class="status-line"></span>
+              </div>
+              <p id="job-submit-msg" class="form-msg"></p>
+              <p class="status-line">重试失败/中断任务请使用“以相同配置新建任务”，系统为新任务分配全新 ID，不复用旧现场。</p>
+            </details>
+            <div class="mini-list" id="jobs-list"></div>
+          </div>
+          <div class="panel hidden" id="job-detail"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="drawer" class="drawer" aria-label="样本详情">
+    <div class="drawer-body">
+      <button type="button" class="ghost drawer-close" id="drawer-close" autofocus>关闭</button>
+      <div id="drawer-content"></div>
+    </div>
+  </dialog>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/js/admin/training/api.js"></script>
+  <script src="/static/js/admin/training/ui.js"></script>
+  <script src="/static/js/admin/training/overview.js"></script>
+  <script src="/static/js/admin/training/samples.js"></script>
+  <script src="/static/js/admin/training/selection.js"></script>
+  <script src="/static/js/admin/training/drawer.js"></script>
+  <script src="/static/js/admin/training/datasets.js"></script>
+  <script src="/static/js/admin/training/models.js"></script>
+  <script src="/static/js/admin/training/lifecycle.js"></script>
+  <script src="/static/js/admin/training/monitor.js"></script>
+  <script src="/static/js/admin/training/feedback.js"></script>
+  <script src="/static/js/admin/training/reports.js"></script>
+  <script src="/static/js/admin/training/jobs.js"></script>
+  <script src="/static/js/admin/training/main.js"></script>
+</body>
+</html>

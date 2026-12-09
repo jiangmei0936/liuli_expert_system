@@ -1,0 +1,3 @@
+# 本地 .pt 推理必需依赖：torch 单独从 TORCH_INDEX_URL（官方 CPU wheel 源）
+# 安装，与已验证的 torchnn 环境同版本。
+torch==2.9.1

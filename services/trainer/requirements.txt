@@ -1,0 +1,14 @@
+# 独立训练 worker 依赖：API 框架 + Siglip2 训练栈。
+# torch/torchvision 由 GPU 基础镜像提供（pytorch:2.8.0-cuda12.8，
+# 与主机已验证环境同版本），此处只钉版本做一致性校验，不升级。
+# 其余版本对齐主机已验证组合（transformers 4.57.6 / accelerate 1.12.0）。
+fastapi==0.109.0
+uvicorn[standard]>=0.27.0,<1.0.0
+pydantic>=2.5.3,<3.0.0
+transformers==4.57.6
+accelerate==1.12.0
+torchvision==0.23.0
+numpy==2.2.6
+Pillow==12.3.0
+pillow-heif>=0.16.0
+safetensors>=0.5,<0.7

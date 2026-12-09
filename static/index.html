@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>美术评价台</title>
+  <link rel="stylesheet" href="/static/css/app.css?v=20261023e" />
+  <link rel="stylesheet" href="/static/css/judge.css?v=20261022a" />
+</head>
+<body>
+  <section id="auth-view" class="auth">
+    <div class="auth-card">
+      <h1>美术评价台</h1>
+      <p class="sub">登录后可以评审 AI 的评分，也可以评价线上流程的生成图。你的反馈会按账号区分，用来调模型。</p>
+      <div class="tabs">
+        <button type="button" id="tab-login" class="active">登录</button>
+        <button type="button" id="tab-register">注册</button>
+      </div>
+      <form id="auth-form">
+        <label for="username">用户名</label>
+        <input id="username" name="username" autocomplete="username" placeholder="2–32 个字符，可中文" required />
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="至少 6 位" required />
+        <div class="error" id="auth-error"></div>
+        <button class="primary" id="auth-submit" type="submit">登录</button>
+        <p class="hint">没有账号请先点「注册」。密码仅保存在本机服务，用于区分谁评过哪些图。</p>
+      </form>
+    </div>
+  </section>
+
+  <section id="home-view" class="home-wrap hidden">
+    <div class="home-top">
+      <div class="chip" id="home-user-chip">未登录</div>
+      <div class="header-actions">
+        <button class="ghost" id="my-summary" type="button">我的总结</button>
+        <button class="ghost" id="home-logout" type="button">退出</button>
+      </div>
+    </div>
+    <div class="home-hero">
+      <h1>今天想做哪一项？</h1>
+      <p>两块工作互不影响，随时可以返回这里切换。</p>
+    </div>
+    <div class="entries">
+      <button class="entry-card" type="button" id="enter-score">
+        <div class="entry-icon">评</div>
+        <h2>评分评审</h2>
+        <p>看作品原图和 AI 给出的分数与评语，判断分数准不准、评语对不对。不认同就写出你认为正确的结果和原因。</p>
+        <div class="entry-stat" id="score-entry-stat"><span>正在统计…</span></div>
+      </button>
+      <button class="entry-card warm closed" type="button" id="enter-generate" aria-disabled="true">
+        <div class="entry-icon">图</div>
+        <h2>生图评价<span class="closed-tag">暂未开放</span></h2>
+        <p>对比参考原图和线上流程生成的画作，滚动选分并写下意见。这一块暂时不开放，点一下会有提示，请先用「评分评审」。</p>
+        <div class="entry-stat" id="generate-entry-stat"><span>暂未开放</span></div>
+      </button>
+    </div>
+    <div class="home-foot">
+      <p class="hint">评分评审的图库和生图库都由管理员在后台按日上传。上传后要等 AI 评完才会出现在评审池；如果一直是空的，让管理员看后台「按日批次」里有没有失败积压。</p>
+      <p class="hint build-line">前端版本 <span class="build-tag"></span></p>
+    </div>
+  </section>
+
+  <section id="score-view" class="shell hidden">
+    <header>
+      <div class="header-left">
+        <button class="back-btn" type="button" data-back="score">返回</button>
+        <div>
+          <div class="chip" id="score-user-chip">未登录</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="ghost" id="score-summary" type="button">总结</button>
+        <button class="ghost" id="score-refresh" type="button">刷新</button>
+      </div>
+    </header>
+    <main>
+      <div class="filters">
+        <button type="button" class="active" data-score-view="pending">待评审</button>
+        <button type="button" data-score-view="done">已评审</button>
+        <button type="button" data-score-view="all">全部</button>
+      </div>
+      <div class="date-bar">
+        <label for="score-date">入库日期</label>
+        <select id="score-date">
+          <option value="">全部日期</option>
+        </select>
+      </div>
+      <div class="stats" id="score-stats">正在加载评分库…</div>
+      <div class="quota-bar" id="score-quota"></div>
+      <div class="grid" id="score-grid"></div>
+      <div class="empty hidden" id="score-empty">暂时没有已评分的作品。请让管理员在后台上传评分图库。</div>
+    </main>
+  </section>
+
+  <section id="app-view" class="shell hidden">
+    <header>
+      <div class="header-left">
+        <button class="back-btn" type="button" data-back="generate">返回</button>
+        <div>
+          <h1>生图评价</h1>
+          <div class="chip" id="user-chip">未登录</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="upload-btn" id="open-upload" type="button">上传出图</button>
+      </div>
+    </header>
+    <main>
+      <div class="filters">
+        <button type="button" class="active" data-view="pending">待评</button>
+        <button type="button" data-view="done">已评</button>
+        <button type="button" data-view="all">全部</button>
+      </div>
+      <div class="date-bar">
+        <label for="generate-date">入库日期</label>
+        <select id="generate-date">
+          <option value="">全部日期</option>
+        </select>
+      </div>
+      <div class="stats" id="stats">正在加载评价库…</div>
+      <div class="grid" id="grid"></div>
+      <div class="empty hidden" id="empty">暂时没有作品。请先放入种子原图并运行生成，或点右上角上传。</div>
+    </main>
+  </section>
+
+  <div id="detail-overlay" class="overlay hidden">
+    <div class="sheet">
+      <div class="sheet-head">
+        <strong id="detail-title">对比评价</strong>
+        <button class="ghost" id="close-detail" type="button">关闭</button>
+      </div>
+      <p class="hint" id="detail-meta"></p>
+      <div class="pair">
+        <figure>
+          <img id="detail-original" alt="原图" decoding="async" />
+          <figcaption>原图 · 点开后双击或捏合看原像素</figcaption>
+        </figure>
+        <figure>
+          <img id="detail-generated" alt="生成图" decoding="async" />
+          <div id="generated-placeholder" class="gen-placeholder hidden">生成图还在出，不会用原图顶上。出完自动出现在这里。</div>
+          <figcaption id="generated-caption">生成图 · 点击放大看细节</figcaption>
+        </figure>
+      </div>
+      <div class="score-box">
+        <h3>分数（滚动选择）</h3>
+        <p class="hint">50 到 90 每 5 分一档，最后一档是 95-98。</p>
+        <div class="wheel-wrap">
+          <div class="wheel-mark"></div>
+          <div class="wheel" id="score-wheel"></div>
+        </div>
+        <div class="score-readout" id="score-readout">当前：80</div>
+        <label for="comment">文字意见</label>
+        <textarea id="comment" placeholder="例如：结构还行，脸太光滑、像照片；衣纹虚；构图跑了…"></textarea>
+        <div class="sticky-actions">
+          <button class="primary" id="submit-eval" type="button">提交评价</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="upload-overlay" class="overlay hidden">
+    <div class="sheet">
+      <div class="sheet-head">
+        <strong>上传原图并生成</strong>
+        <button class="ghost" id="close-upload" type="button">关闭</button>
+      </div>
+      <p class="hint">画种必选，默认素描 + 头像（走线上素描两阶段）。生成完成后会进入所有专家的评价库。</p>
+      <label for="upload-kind">任务类型</label>
+      <select id="upload-kind">
+        <option value="generate">作画（参考图）</option>
+        <option value="repaint">改画（原作品）</option>
+      </select>
+      <label for="upload-category">画种</label>
+      <select id="upload-category"></select>
+      <label for="upload-subcategory">细分题材</label>
+      <select id="upload-subcategory"></select>
+      <label for="upload-prompt">补充要求（可选）</label>
+      <input id="upload-prompt" placeholder="没有就留空，走线上默认提示词" />
+      <label for="upload-file">原图</label>
+      <input id="upload-file" type="file" accept="image/*" />
+      <div class="busy hidden" id="upload-busy">正在按线上流程生成，含素材门控和可能的两阶段出图，大约 1–3 分钟，请不要关闭页面。</div>
+      <button class="primary" id="submit-upload" type="button">开始生成</button>
+    </div>
+  </div>
+
+  <div id="lightbox" class="lightbox hidden">
+    <div class="lightbox-bar">
+      <div>
+        <span id="lightbox-title">查看大图</span>
+        <p class="hint" id="lightbox-meta">双击放大 / 缩小，捏合缩放</p>
+        <span id="lightbox-pos"></span>
+      </div>
+      <div class="lightbox-bar-actions">
+        <button type="button" class="lightbox-nav-btn" id="lightbox-prev" aria-label="上一张">‹ 上一张</button>
+        <button type="button" class="lightbox-nav-btn" id="lightbox-next" aria-label="下一张">下一张 ›</button>
+        <button type="button" id="toggle-native">1:1 原像素</button>
+        <button type="button" id="close-lightbox">关闭</button>
+      </div>
+    </div>
+    <div class="lightbox-stage" id="lightbox-stage">
+      <img id="lightbox-image" alt="放大预览" decoding="async" />
+    </div>
+    <div class="lightbox-judge hidden" id="lightbox-judge">
+      <span class="jq-field-label">分档评分 · 点档位可在气泡里选具体分，确认后直接下一张</span>
+      <div class="jq-band-picker lightbox-band-picker" id="lightbox-bands"></div>
+      <div class="jq-score-bubble hidden" id="lightbox-score-bubble"></div>
+      <button type="button" class="primary lightbox-band-submit" id="lightbox-band-submit">确认并下一张 ›</button>
+    </div>
+    <p class="lightbox-hint" id="lightbox-hint">左右滑动切换作品（放大后滑到边缘再滑也可以），双击放大 / 缩小</p>
+  </div>
+
+  <div id="my-summary-overlay" class="overlay hidden">
+    <div class="sheet summary-sheet">
+      <div class="summary-head">
+        <div>
+          <h2>我的评审总结</h2>
+          <p>只统计已拿到 AI 评分的作品，「差 N 档」指人工分档与 AI 分档相差几个 5 分档</p>
+        </div>
+        <button class="summary-close" id="my-summary-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div id="my-summary-body"></div>
+    </div>
+  </div>
+
+  <div id="daily-done-overlay" class="overlay hidden">
+    <div class="sheet summary-sheet">
+      <div class="summary-head">
+        <div>
+          <h2>恭喜完成今日评审</h2>
+          <p>今天推给你的作品已经全部评完</p>
+        </div>
+        <button class="summary-close" id="daily-done-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div id="daily-done-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/js/core.js?v=20261022a"></script>
+  <script src="/static/js/generate.js?v=20261022a"></script>
+  <script src="/static/js/judge.js?v=20261023g"></script>
+  <script src="/static/js/boot.js?v=20261022a"></script>
+</body>
+</html>

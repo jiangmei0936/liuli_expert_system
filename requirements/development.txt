@@ -1,0 +1,3 @@
+-r ../requirements.txt
+# 测试专用：Starlette 0.35 TestClient 走 httpx 0.27 的 app= 接口（0.28 已移除）
+httpx>=0.27.0,<0.28.0

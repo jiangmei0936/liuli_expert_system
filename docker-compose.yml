@@ -1,0 +1,86 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      network: host
+      args:
+        PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-docker.1ms.run/library/python:3.12-slim}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple/}
+        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-pypi.tuna.tsinghua.edu.cn}
+    container_name: liuli_ai_eval_image_debug
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:8767:8766"
+    environment:
+      - PYTHONPATH=/opt/eval_debug
+      # 评分审判走独立 scorer 服务（同一 compose 内网，不暴露宿主端口）
+      - SCORING_SERVICE_URL=${SCORING_SERVICE_URL:-http://scorer:8011}
+      - SCORING_SERVICE_TOKEN=${SCORING_SERVICE_TOKEN:-}
+      - SCORING_SERVICE_TIMEOUT=${SCORING_SERVICE_TIMEOUT:-900}
+      - SCORING_WORKERS=${SCORING_WORKERS:-2}
+      # 每个专家每天每个画种类别（共七类）推送的审判张数
+      - REVIEW_DAILY_QUOTA=${REVIEW_DAILY_QUOTA:-15}
+      - ADMIN_USERNAMES=${ADMIN_USERNAMES:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123456}
+      - ADMIN_PASSWORD_RESET=${ADMIN_PASSWORD_RESET:-0}
+      - HTTP_PROXY=
+      - HTTPS_PROXY=
+      - ALL_PROXY=
+      - http_proxy=
+      - https_proxy=
+      - all_proxy=
+      - NO_PROXY=localhost,127.0.0.1,host.docker.internal
+    dns:
+      - 114.114.114.114
+      - 8.8.8.8
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./app:/opt/eval_debug/app
+      - ./contracts:/opt/eval_debug/contracts
+      - ./data:/opt/eval_debug/data
+      - ./static:/opt/eval_debug/static
+      - ./.env:/opt/eval_debug/.env:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8766/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  scorer:
+    build:
+      context: .
+      dockerfile: services/scorer/Dockerfile
+      network: host
+      args:
+        PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-docker.1ms.run/library/python:3.12-slim}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple/}
+        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-pypi.tuna.tsinghua.edu.cn}
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+    container_name: liuli_ai_eval_scorer
+    restart: unless-stopped
+    environment:
+      - SCORER_CHECKPOINT=/models/best.pt
+      - SCORER_BACKBONE=/models/backbone
+      - SCORER_DEVICE=${SCORER_DEVICE:-cpu}
+      - SCORER_TTA=${SCORER_TTA:-1}
+      - SCORER_THREADS=${SCORER_THREADS:-2}
+      - SCORER_MODEL_ID=${SCORER_MODEL_ID:-art-score-clip}
+      - SCORER_MAX_CONCURRENCY=${SCORER_MAX_CONCURRENCY:-2}
+      - SCORER_API_TOKEN=${SCORER_API_TOKEN:-${SCORING_SERVICE_TOKEN:-}}
+      - HTTP_PROXY=
+      - HTTPS_PROXY=
+      - ALL_PROXY=
+      - http_proxy=
+      - https_proxy=
+      - all_proxy=
+      - NO_PROXY=localhost,127.0.0.1,host.docker.internal
+    volumes:
+      # 本地 .pt 权重 + backbone 配置，只读挂载；无 runtime/OSS/provider 依赖
+      - ./data/scorer/model:/models:ro
+    # 不暴露宿主端口：只在 compose 内网可达。15 分钟优雅退出排在途评分
+    stop_grace_period: 15m

@@ -1,0 +1,19 @@
+# 本地 SQLite / 图片库 / 缩略图等私有产物一律不进构建上下文（镜像里 mkdir 重建）
+data/
+# 已移除的旧评画 runtime 整体不进构建上下文：防止误把旧服务代码/凭据/权重
+# 打进构建上下文（平台/评分镜像都不 COPY 它）
+runtime/
+.devin
+__pycache__
+.git
+.env
+*.pyc
+# 任意层级 dotenv 凭据一律不进镜像（.env.example 不受影响）
+**/.env
+**/*.env
+
+# P3 训练 worker：薄环境/令牌绝不进构建上下文
+.venvs/
+.venv-trainer/
+**/trainer.token
+config/*.token
