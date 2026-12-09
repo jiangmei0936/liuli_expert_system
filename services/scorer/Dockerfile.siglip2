@@ -1,0 +1,47 @@
+# Siglip2 八档 CPU 评分服务镜像：常驻 .pt 推理后端，按 v1 契约提供 /v1/score。
+# 与 Native CLIP 镜像完全独立——共享 contracts/art_model 代码，不共享镜像配置；
+# 权重包由候选容器只读挂载（run/model → /model），不进构建上下文。
+ARG PYTHON_BASE_IMAGE=docker.1ms.run/library/python:3.12-slim
+FROM ${PYTHON_BASE_IMAGE}
+
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple/
+ARG PIP_TRUSTED_HOST=pypi.tuna.tsinghua.edu.cn
+# torch 走官方 CPU wheel 源
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_INDEX_URL=${PIP_INDEX_URL} \
+    PIP_TRUSTED_HOST=${PIP_TRUSTED_HOST} \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/srv \
+    SCORER_MODEL_KIND=siglip2_ordinal8 \
+    SCORER_BUNDLE=/model \
+    SCORER_DEVICE=cpu
+
+WORKDIR /srv
+
+COPY services/scorer/requirements-siglip2.txt .
+COPY services/scorer/requirements-siglip2-model.txt .
+RUN pip install --proxy "" --index-url ${PIP_INDEX_URL} --trusted-host ${PIP_TRUSTED_HOST} \
+        --upgrade pip \
+    && pip install --proxy "" --index-url ${PIP_INDEX_URL} --trusted-host ${PIP_TRUSTED_HOST} \
+        -r requirements-siglip2.txt \
+    && pip install --proxy "" --index-url ${TORCH_INDEX_URL} \
+        -r requirements-siglip2-model.txt
+
+COPY contracts ./contracts
+COPY services/__init__.py ./services/__init__.py
+COPY services/art_model ./services/art_model
+COPY services/scorer ./services/scorer
+COPY app/__init__.py ./app/__init__.py
+COPY app/common ./app/common
+
+# 就绪探针走 /v1/ready（含 Bearer），不给宿主端口
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD ["python", "services/scorer/healthcheck.py"]
+
+CMD ["uvicorn", "services.scorer.api:create_app", "--factory", \
+     "--host", "0.0.0.0", "--port", "8011", "--workers", "1", \
+     "--timeout-graceful-shutdown", "900"]

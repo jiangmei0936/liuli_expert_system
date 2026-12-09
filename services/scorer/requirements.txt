@@ -1,0 +1,8 @@
+# 独立评分服务依赖：Web 框架 + 原生 CLIP 推理所需最小集（无 provider SDK）
+fastapi==0.109.0
+python-multipart==0.0.6
+uvicorn[standard]>=0.27.0,<1.0.0
+Pillow
+pillow-heif>=0.16.0
+pydantic>=2.5.3,<3.0.0
+transformers==4.57.3

@@ -1,0 +1,80 @@
+# 正式 Trainer worker（隔离宿主进程）：安装为 /etc/systemd/system/liuli-expert-trainer.service
+# 机器相关绝对路径已固定为本机：/data/liuli_expert_system（源码+数据）、/root（科研栈 venv）。
+# 设计要点：独立低权限用户 liuli-trainer（nologin/nohome）；TemporaryFileSystem 隐藏整棵
+# /data /root /home 后仅回挂训练所需白名单；输入子树只读、输出 jobs/runs 可写；
+# docker.sock/dbus/systemd-private 不可达；GPU 不禁 PrivateDevices。绝不配置 TRAINER_ALLOW_SYNTHETIC。
+
+[Unit]
+Description=Liuli Expert Trainer worker (isolated host sandbox)
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+Type=simple
+User=liuli-trainer
+Group=liuli-trainer
+RuntimeDirectory=liuli-expert-trainer
+WorkingDirectory=/run/liuli-expert-trainer/source
+
+Environment=PYTHONPATH=/run/liuli-expert-trainer/source
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TRAINER_DATA_DIR=/run/liuli-expert-trainer/data
+Environment=TRAINER_BIND=172.22.0.1
+Environment=TRAINER_PORT=8077
+Environment=TRAINER_PYTHON=/data/liuli_expert_system/.venvs/trainer/bin/python
+Environment=TRAINER_TOKEN_FILE=%d/trainer.token
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=HF_HOME=/tmp/hf
+Environment=XDG_CACHE_HOME=/tmp/xdg-cache
+Environment=TORCH_HOME=/tmp/torch
+Environment=LD_LIBRARY_PATH=/usr/local/cuda/lib64
+
+LoadCredential=trainer.token:/data/liuli_expert_system/config/trainer.token
+
+ExecStart=/data/liuli_expert_system/.venvs/trainer/bin/python -m uvicorn services.trainer.api:app --host 172.22.0.1 --port 8077 --workers 1 --timeout-graceful-shutdown 30
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=45
+KillMode=control-group
+CPUQuota=800%
+MemoryMax=32G
+Nice=10
+UMask=0077
+
+# ---- 文件系统沙箱：先隐藏整棵 /data /root /home，再只回挂白名单 ----
+TemporaryFileSystem=/data:ro,mode=0755 /root:ro,mode=0755 /home:ro,mode=0755
+# Python 运行时（薄 venv + 基座解释器 + 科研栈 site-packages）
+BindReadOnlyPaths=/data/liuli_expert_system/.venvs/trainer
+BindReadOnlyPaths=/root/liuli_art_train_code/.venv
+BindReadOnlyPaths=/root/miniconda3/envs/tripmusem
+# 源码白名单（不挂整棵仓库、不暴露 .env/config/data 根）
+BindReadOnlyPaths=/data/liuli_expert_system/contracts:/run/liuli-expert-trainer/source/contracts
+BindReadOnlyPaths=/data/liuli_expert_system/services:/run/liuli-expert-trainer/source/services
+BindReadOnlyPaths=/data/liuli_expert_system/app/__init__.py:/run/liuli-expert-trainer/source/app/__init__.py
+BindReadOnlyPaths=/data/liuli_expert_system/app/common:/run/liuli-expert-trainer/source/app/common
+# 训练输入只读、输出可写（统一视图：TRAINER_DATA_DIR=/run/liuli-expert-trainer/data）
+BindReadOnlyPaths=/data/liuli_expert_system/data/training/assets:/run/liuli-expert-trainer/data/training/assets
+BindReadOnlyPaths=/data/liuli_expert_system/data/training/versions:/run/liuli-expert-trainer/data/training/versions
+BindReadOnlyPaths=/data/liuli_expert_system/data/training/models:/run/liuli-expert-trainer/data/training/models
+BindPaths=/data/liuli_expert_system/data/training/jobs:/run/liuli-expert-trainer/data/training/jobs
+BindPaths=/data/liuli_expert_system/data/training/runs:/run/liuli-expert-trainer/data/training/runs
+
+ProtectSystem=strict
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectProc=invisible
+ProcSubset=pid
+# GPU 需要 /dev/nvidia* —— 不设 PrivateDevices
+# 隐藏 daemon 入口：非 root 用户也无 docker 组，双保险
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -/run/containerd -/run/dbus -/run/systemd/private
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,38 @@
+__pycache__/
+*.pyc
+.env
+data/app.db
+data/app.db-*
+data/.session_secret
+data/originals/*
+data/generated/*
+data/work/*
+data/scores/*
+data/sketch_audit/
+!data/seed_originals/**/.gitkeep
+!data/originals/.gitkeep
+!data/generated/.gitkeep
+!data/scores/.gitkeep
+# 已移除的内置评画 runtime（旧凭据/私有数据/权重快照）绝不入库
+runtime/
+# 评分服务运行态：活动端点选择文件、本地模型权重资产与 scorer 私有配置
+data/config/
+data/scorer/
+services/scorer/.env
+services/scorer/data/
+
+# 训练 worker 薄验证/运行环境（只读继承研究栈，绝不入库）
+.venvs/
+.venv-trainer/
+
+# 控制面私钥：部署令牌绝不入库
+config/*.token
+data/backups/
+data/training/
+.devin/
+
+# 本地运维：迁移快照 / 临时备份 / 备份文件（不入库）
+migration_snapshots/
+backup_*/
+*.bak
+*.bak.*
