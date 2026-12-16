@@ -2,7 +2,7 @@
 
 const SCORE_BANDS = ["50", "55", "60", "65", "70", "75", "80", "85", "90", "95-98"];
 /* 前端构建号：页面上会显示，用来确认手机跑的是不是最新代码（改了 js/css 就顺手改这里） */
-const FRONTEND_BUILD = "v2026-11-14.cleanup";
+const FRONTEND_BUILD = "v2026-12-15.critique3";
 const KIND_LABEL = { generate: "作画", repaint: "改画" };
 const state = {
   user: null,
@@ -28,6 +28,7 @@ const authView = document.getElementById("auth-view");
 const homeView = document.getElementById("home-view");
 const appView = document.getElementById("app-view");
 const scoreView = document.getElementById("score-view");
+const critiqueView = document.getElementById("critique-view");
 const grid = document.getElementById("grid");
 const empty = document.getElementById("empty");
 const stats = document.getElementById("stats");
@@ -511,6 +512,11 @@ function showPage(page) {
   homeView.classList.toggle("hidden", page !== "home");
   scoreView.classList.toggle("hidden", page !== "score");
   appView.classList.toggle("hidden", page !== "generate");
+  if (critiqueView) critiqueView.classList.toggle("hidden", page !== "critique");
+  if (page !== "critique") {
+    if (typeof window.closeCritiqueModal === "function") window.closeCritiqueModal();
+    if (typeof window.stopCritiquePolling === "function") window.stopCritiquePolling();
+  }
   window.scrollTo(0, 0);
 }
 

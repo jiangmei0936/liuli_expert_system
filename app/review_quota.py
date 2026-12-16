@@ -1,11 +1,11 @@
 """评分审判的每日推送配额。
 
-专家端「待评审」按「专家最终分数段」均衡推送 + 缺档倾斜：以昨天一整天该
-专家的评分（disagree 用改后档、agree 用 AI 档）作为一批基准。每档先保底
-MIN_PER_BAND 张（均衡兜底），剩余名额按「昨天缺档权重」分配——昨天评得
-越少的档配额越多，但不会一档垄断，只是适当多推。每天总配额 120 张，评满即停。
+专家端「待评审」按「专家累计最终分数段」缺档优先推送：以该专家**全部历史**审判
+（disagree 用改后档、agree 用 AI 档）的累计分布作为基准，缺得越多的档推得越多。
+每档设单档每日上限 MAX_PER_BAND，防止一个档吞掉全部额度；池子里某档不足时
+「推完就推完」，被卡掉的名额让给其他缺档。每天总配额 120 张，评满即停。
 
-今天评的不影响今天的推送（一天一批，动态实时调整不做）。
+今天评的不影响今天的推送（一天一批，基准不含今天）。
 画种仍保留（用于展示标签），但不再作为推荐配额维度。
 """
 
@@ -58,8 +58,8 @@ SCORE_BANDS = tuple(REVIEW_SCORE_BANDS)  # 11 档（95-98 … 50以下）
 # 每专家每天总配额（一天一批）
 DAILY_TOTAL = 120
 
-# 每档保底张数（均衡兜底）：11 档 × 6 = 66 张保底，其余约 54 张作浮动池按缺档倾斜
-MIN_PER_BAND = 6
+# 单档每日上限：最缺的档最多吃这么多，防止一个档垄断；被上限卡掉的名额让给其他缺档
+MAX_PER_BAND = 30
 
 
 def band_of(item: Dict[str, Any]) -> str:
@@ -77,7 +77,7 @@ def expert_band_of(review: Dict[str, Any]) -> str:
 
 
 def expert_hist(reviews: Iterable[Dict[str, Any]]) -> Dict[str, int]:
-    """把一批审判统计成「专家最终分数段」分布（昨天一整天的评分）。"""
+    """把一批审判统计成「专家最终分数段」分布（累计覆盖口径）。"""
     hist = {key: 0 for key in SCORE_BANDS}
     for row in reviews:
         band = expert_band_of(row)
@@ -93,39 +93,26 @@ def pick_pending(
     reviewed: Set[str],
     reviewed_today: int = 0,
     daily_total: int = DAILY_TOTAL,
-    min_per_band: int = MIN_PER_BAND,
+    max_per_band: int = MAX_PER_BAND,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, int], Dict[str, int]]:
-    """挑出今天还要推给这位专家的待审条目（均衡保底 + 缺档倾斜）。
+    """挑出今天还要推给这位专家的待审条目（累计缺档优先 + 单档封顶）。
 
-    rows 已按「最新优先」（batch_date DESC, created_at ASC）排好序。每档先保底
-    min_per_band 张（均衡），剩余名额按「昨天缺档权重」分配——昨天评得越少的档
-    配额越多，但每档都被保底兜住，不会一档垄断，只是适当多推。同档内保持最新
-    顺序，档间缺档多的排前面。今天已评（reviewed_today）占掉的名额从总量里扣掉。
+    rows 已按「最新优先」（batch_date DESC, created_at ASC）排好序。used 是该专家
+    **全部历史**审判的最终分数段分布（缺档基准）。缺得越多权重越大；每档额度先按
+    权重比例分，再封顶到 min(池子供应, max_per_band)，被卡掉的名额回收重分给其他
+    缺档。池子空的档直接跳过（推完就推完）。今天已评（reviewed_today）占掉的名额
+    从总量里扣掉。
 
-    返回：(推送的条目, 昨天各档分布, 各档本次推送张数)。
+    返回：(推送的条目, 累计各档分布, 各档本次推送张数)。
     """
     remaining = max(0, int(daily_total) - int(reviewed_today or 0))
     pushed = {key: 0 for key in SCORE_BANDS}
     if remaining <= 0:
         return [], used, pushed
 
-    n_bands = len(SCORE_BANDS)
-    # 缺档权重：昨天评得越少的档权重越大（+1 保底，避免权重为 0）
-    max_hist = max(used.values(), default=0)
-    weights = {band: (max_hist - used.get(band, 0)) + 1 for band in SCORE_BANDS}
-    wsum = sum(weights.values()) or n_bands
-
-    # 每档目标配额 = 保底 + 浮动池按权重分配
-    base = min(int(min_per_band), remaining // n_bands)
-    float_pool = max(0, remaining - base * n_bands)
-    targets = {band: base + (float_pool * weights[band] // wsum) for band in SCORE_BANDS}
-    # 整数取整误差：按权重降序逐个补足到 remaining
-    leftover = remaining - sum(targets.values())
-    for band in sorted(SCORE_BANDS, key=lambda b: -weights[b]):
-        if leftover <= 0:
-            break
-        targets[band] += 1
-        leftover -= 1
+    # 缺档权重：累计覆盖越多、权重越小（+1 保底，避免权重为 0）
+    max_used = max(used.values(), default=0)
+    weights = {band: (max_used - used.get(band, 0)) + 1 for band in SCORE_BANDS}
 
     # 待评图按档分组（排除已评、折算不出档的），组内保持最新优先（rows 原顺序）
     by_band = {band: [] for band in SCORE_BANDS}
@@ -135,11 +122,48 @@ def pick_pending(
         band = band_of(row)
         if band in by_band:
             by_band[band].append(row)
+    pool = {band: len(by_band[band]) for band in SCORE_BANDS}
 
-    # 每档取 targets 张；档间缺档权重降序（缺档多的档排前面），组内最新优先
+    # 分配：每档额度 = 权重占比，封顶 min(pool, max_per_band)；卡掉的名额回收重分，
+    # 迭代直到额度分完或所有缺档都到顶。
+    targets = {band: 0 for band in SCORE_BANDS}
+    budget = remaining
+    active = [b for b in SCORE_BANDS if pool[b] > 0]
+    while budget > 0 and active:
+        wsum = sum(weights[b] for b in active) or 1
+        alloc = {b: budget * weights[b] // wsum for b in active}
+        next_active = []
+        progressed = False
+        for b in active:
+            cap = min(pool[b] - targets[b], max_per_band - targets[b])
+            take = min(alloc[b], cap)
+            if take > 0:
+                targets[b] += take
+                budget -= take
+                progressed = True
+            if targets[b] < pool[b] and targets[b] < max_per_band:
+                next_active.append(b)
+        active = next_active
+        if not progressed:
+            break
+
+    # 整数取整误差：按缺档权重降序逐个补足剩余 budget（仍受池子与上限约束）
+    for b in sorted(
+        (b for b in SCORE_BANDS if pool[b] > targets[b] and max_per_band > targets[b]),
+        key=lambda b: -weights[b],
+    ):
+        if budget <= 0:
+            break
+        targets[b] += 1
+        budget -= 1
+
+    # 档间排序：缺档权重降序 → 池子供应升序 → 分数段高→低；组内最新优先
+    def order_key(band: str) -> Tuple[int, int, int]:
+        return (-weights[band], pool[band], SCORE_BANDS.index(band))
+
     picked: List[Dict[str, Any]] = []
-    for band in sorted(SCORE_BANDS, key=lambda b: -weights[b]):
-        for row in by_band[band][:targets.get(band, 0)]:
+    for band in sorted(SCORE_BANDS, key=order_key):
+        for row in by_band[band][:targets[band]]:
             picked.append(row)
             pushed[band] += 1
     return picked, used, pushed
@@ -152,9 +176,9 @@ def quota_summary(
     reviewed_today: int = 0,
     daily_total: int = DAILY_TOTAL,
 ) -> Dict[str, Any]:
-    """给前端的配额明细：昨天各档评了多少、今天各档推送多少（缺档倾斜）。
+    """给前端的配额明细：累计各档评了多少、今天各档推送多少（缺档倾斜）。
 
-    used          = 昨天专家最终分数段分布（缺档基准）
+    used          = 累计专家最终分数段分布（缺档基准）
     pushed        = 今天各档推送分布
     reviewed_today = 今天已评总数（前端「已评 X/120」的口径）
     """
@@ -166,7 +190,7 @@ def quota_summary(
         categories.append(
             {
                 "key": key,
-                "used_yesterday": done,
+                "covered": done,
                 "pushed": wait,
                 "deficit": max_used - done,
             }

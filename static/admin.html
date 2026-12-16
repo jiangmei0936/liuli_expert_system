@@ -599,6 +599,11 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
           图片库上传
         </button>
+        <div class="group">评语</div>
+        <button type="button" data-tab="critique">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          评语模型
+        </button>
         <a class="nav-link" href="/admin/training">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
           训练数据中心
@@ -891,6 +896,67 @@
             <p class="desc">内置生图执行已移除，上传入口已关闭。历史生图条目与评价数据仍保留，可在「图片库管理」里查看。</p>
           </div>
         </section>
+
+        <section data-panel="critique" class="hidden">
+          <div id="critique-models-host"></div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>模型调用与专家反馈总览</h2>
+                <p class="desc">汇总各评语模型调用成功率、耗时以及专家点赞 / 不满意反馈与简评。</p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <select id="critique-ov-slot">
+                  <option value="">全部模型</option>
+                  <option value="doubao">豆包 (doubao)</option>
+                  <option value="gpt">GPT (gpt)</option>
+                  <option value="gemini">Gemini (gemini)</option>
+                  <option value="self">自研模型 (self)</option>
+                </select>
+                <select id="critique-ov-vote">
+                  <option value="">全部记录</option>
+                  <option value="any">仅有反馈</option>
+                  <option value="up">仅满意 👍</option>
+                  <option value="down">仅不满意 👎</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>模型槽位</th>
+                    <th class="num">调用数</th>
+                    <th class="num">成功</th>
+                    <th class="num">失败</th>
+                    <th class="num">平均耗时</th>
+                    <th class="num">👍 满意</th>
+                    <th class="num">👎 不满意</th>
+                  </tr>
+                </thead>
+                <tbody id="critique-stats-body"></tbody>
+              </table>
+            </div>
+            <div class="table-wrap" style="margin-top:16px">
+              <table>
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>专家</th>
+                    <th>模型</th>
+                    <th>状态</th>
+                    <th class="num">耗时</th>
+                    <th>反馈</th>
+                    <th class="wrap">简评 / 错误</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="critique-recent-body"></tbody>
+              </table>
+            </div>
+            <div class="empty hidden" id="critique-recent-empty">还没有评语生成记录。</div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -928,9 +994,11 @@
 
   <div id="toast" class="toast hidden"></div>
 
+  <script src="/static/js/markdown.js"></script>
   <script src="/static/js/admin/scoring-category.js"></script>
   <script src="/static/js/admin/scoring-service.js"></script>
   <script src="/static/js/admin/monitor-banner.js"></script>
+  <script src="/static/js/admin/critique-models.js"></script>
   <script>
     const state = { user: null, tab: "overview", presets: null, dayDate: "", galleryKind: "score", galleryItems: [] };
     const PAGE_META = {
@@ -939,6 +1007,7 @@
       batches: { title: "按日批次", sub: "按入库日期看评分进度、出图进度和需要处理的条目" },
       gallery: { title: "图库", sub: "查看并删除评分图库、生图图库里已上传的全部图片" },
       library: { title: "图片库上传", sub: "按日上传评分原作和生图参考图，可选文件夹" },
+      critique: { title: "评语模型", sub: "配置豆包、GPT、Gemini 与自研评语模型的启用状态、模型 ID、思考强度、默认提示词及 API Key" },
     };
 
     function showToast(message) {
@@ -1780,6 +1849,7 @@
         if (window.ScoringServiceUI) window.ScoringServiceUI.refresh();
         await renderProblems();
         if (state.tab === "gallery") await loadGallery();
+        if (state.tab === "critique" && window.CritiqueAdminUI) await window.CritiqueAdminUI.load();
       } catch (error) {
         if (error.status === 401) {
           showGate("登录已过期，请重新登录。");
@@ -1793,7 +1863,7 @@
       document.body.classList.remove("nav-open");
     }
 
-    const TAB_NAMES = ["overview", "users", "batches", "gallery", "library"];
+    const TAB_NAMES = ["overview", "users", "batches", "gallery", "library", "critique"];
     function parseTab() {
       const tab = new URLSearchParams(window.location.search).get("tab");
       return TAB_NAMES.includes(tab) ? tab : "overview";
@@ -1829,6 +1899,9 @@
       closeNav();
       window.scrollTo(0, 0);
       if (tab === "gallery") loadGallery().catch((error) => showToast(error.message));
+      if (tab === "critique" && window.CritiqueAdminUI) {
+        window.CritiqueAdminUI.load().catch((error) => showToast(error.message));
+      }
     }
 
     window.addEventListener("popstate", () => {

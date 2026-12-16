@@ -139,6 +139,21 @@ def init_db() -> None:
                 FOREIGN KEY(item_id) REFERENCES score_items(id),
                 FOREIGN KEY(user_id) REFERENCES users(id)
             );
+            CREATE TABLE IF NOT EXISTS source_scores (
+                image_id TEXT NOT NULL,
+                scorer TEXT NOT NULL,
+                score_band TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (image_id, scorer),
+                FOREIGN KEY(image_id) REFERENCES score_items(id)
+            );
+            CREATE TABLE IF NOT EXISTS source_score_conflicts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                image_id TEXT NOT NULL,
+                scorer TEXT NOT NULL,
+                old_band TEXT NOT NULL DEFAULT '',
+                new_band TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_items_status ON items(status, created_at);
             CREATE INDEX IF NOT EXISTS idx_evals_user ON evaluations(user_id, item_id);
             CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -166,12 +181,17 @@ def init_db() -> None:
                        "TEXT NOT NULL DEFAULT 'legacy_review_bands_v1'")
         # 去重用内容指纹：送评时算 md5 存此列；存量图由一次性脚本回填
         _ensure_column(conn, "score_items", "md5", "TEXT")
+        # 来源分数：目录来源（作业/考试/成都/训练数据）+ 来源科目（画种）
+        _ensure_column(conn, "score_items", "source", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "score_items", "subject", "TEXT NOT NULL DEFAULT ''")
         # 移除已废弃的 reviewable 字段（筛选已前置到送评前，不再需要评分后门控）
         _drop_column(conn, "score_items", "reviewable")
-    # 训练侧元数据表随平台库一起初始化；函数内延迟导入避免 app.db ↔ app.training 循环依赖
+    # 训练侧与评语生成元数据表随平台库一起初始化；函数内延迟导入避免循环依赖
+    from app.critique.storage import init_schema as init_critique_schema
     from app.training.storage import init_schema as init_training_schema
 
     init_training_schema()
+    init_critique_schema()
 
 
 def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
@@ -575,6 +595,8 @@ def create_score_item(
     status: str = "pending",
     review_category: str = "",
     md5: Optional[str] = None,
+    source: str = "",
+    subject: str = "",
 ) -> Dict[str, Any]:
     item_id = new_id("sc")
     stamp = _now()
@@ -584,11 +606,13 @@ def create_score_item(
             """
             INSERT INTO score_items (
                 id, batch_date, relpath, original_name, md5, status,
-                uploader_user_id, created_at, updated_at, art_type_cn
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                uploader_user_id, created_at, updated_at, art_type_cn,
+                source, subject
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (item_id, batch_date, relpath, original_name, md5, status,
-             uploader_user_id, stamp, stamp, review_category),
+             uploader_user_id, stamp, stamp, review_category,
+             source, subject),
         )
     item = get_score_item(item_id)
     if item is None:
@@ -600,6 +624,40 @@ def get_score_item(item_id: str) -> Optional[Dict[str, Any]]:
     with db_session() as conn:
         row = conn.execute("SELECT * FROM score_items WHERE id = ?", (item_id,)).fetchone()
     return _decorate_score_item(row_to_dict(row))
+
+
+def upsert_source_score(image_id: str, scorer: str, score_band: str) -> str:
+    """写入来源分数，处理同一评分者不同分的冲突。
+
+    返回 'inserted'（新增）/ 'skipped'（已有且一致）/ 'conflict'（已有但不同，旧分保留、新分进冲突表）。
+    """
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT score_band FROM source_scores WHERE image_id = ? AND scorer = ?",
+            (image_id, scorer),
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO source_scores (image_id, scorer, score_band) VALUES (?, ?, ?)",
+                (image_id, scorer, score_band),
+            )
+            return "inserted"
+        old_band = row["score_band"]
+        if old_band == score_band:
+            return "skipped"
+        conn.execute(
+            "INSERT INTO source_score_conflicts "
+            "(image_id, scorer, old_band, new_band, created_at) VALUES (?, ?, ?, ?, ?)",
+            (image_id, scorer, old_band, score_band, _now()),
+        )
+        return "conflict"
+
+
+def list_source_scores() -> List[Dict[str, Any]]:
+    """所有来源分数（image_id, scorer, score_band）。"""
+    with db_session() as conn:
+        rows = conn.execute("SELECT image_id, scorer, score_band FROM source_scores").fetchall()
+    return [row_to_dict(row) or {} for row in rows]
 
 
 _SCORE_AI_FIELDS = {"ai_card_json", "ai_score_total", "ai_score_label",
@@ -945,6 +1003,25 @@ def score_reviews_on_day(user_id: str, day: str) -> List[Dict[str, Any]]:
             FROM score_reviews
             WHERE score_reviews.user_id = ?
               AND substr(score_reviews.created_at, 1, 10) = ?
+            """,
+            (user_id, day),
+        ).fetchall()
+    return [row_to_dict(row) or {} for row in rows]
+
+
+def score_reviews_before_day(user_id: str, day: str) -> List[Dict[str, Any]]:
+    """某个专家在 day（不含）之前全部审判（带专家最终分数段字段），用于累计缺档推荐。"""
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                score_reviews.id, score_reviews.item_id,
+                score_reviews.score_verdict, score_reviews.score_label_fixed,
+                score_reviews.score_value_fixed, score_reviews.ai_score_label,
+                score_reviews.ai_score_total, score_reviews.ai_score_band_schema
+            FROM score_reviews
+            WHERE score_reviews.user_id = ?
+              AND substr(score_reviews.created_at, 1, 10) < ?
             """,
             (user_id, day),
         ).fetchall()

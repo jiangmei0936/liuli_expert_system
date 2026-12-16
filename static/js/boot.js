@@ -20,13 +20,25 @@ async function enterScore() {
   await loadScoreItems();
 }
 
+async function enterCritique() {
+  showPage("critique");
+  if (typeof window.loadCritiqueWorkspace === "function") {
+    await window.loadCritiqueWorkspace();
+  }
+}
+
 async function enterApp(user) {
   state.user = user;
   const label = user.username;
   document.getElementById("home-user-chip").textContent = label;
   document.getElementById("user-chip").textContent = label;
   document.getElementById("score-user-chip").textContent = label;
+  const crtChip = document.getElementById("critique-user-chip");
+  if (crtChip) crtChip.textContent = label;
   showPage("home");
+  if (typeof window.loadCritiqueHomeStat === "function") {
+    window.loadCritiqueHomeStat();
+  }
   // 首页要显示待办数；任一块拉不动也不该卡住首页
   try {
     await loadScoreItems({ ignoreDate: true });
@@ -67,6 +79,8 @@ async function doLogout() {
   homeView.classList.add("hidden");
   appView.classList.add("hidden");
   scoreView.classList.add("hidden");
+  if (critiqueView) critiqueView.classList.add("hidden");
+  if (typeof window.stopCritiquePolling === "function") window.stopCritiquePolling();
   authView.classList.remove("hidden");
 }
 document.getElementById("tab-login").addEventListener("click", () => setAuthMode("login"));
@@ -89,6 +103,12 @@ document.getElementById("home-logout").addEventListener("click", doLogout);
 document.getElementById("enter-score").addEventListener("click", async () => {
   try { await enterScore(); } catch (error) { showToast(error.message); }
 });
+const enterCritiqueBtn = document.getElementById("enter-critique");
+if (enterCritiqueBtn) {
+  enterCritiqueBtn.addEventListener("click", async () => {
+    try { await enterCritique(); } catch (error) { showToast(error.message); }
+  });
+}
 document.getElementById("enter-generate").addEventListener("click", async () => {
   if (!GENERATE_ENTRY_OPEN) { showToast(GENERATE_CLOSED_TIP); return; }
   try { await enterGenerate(); } catch (error) { showToast(error.message); }
@@ -166,6 +186,10 @@ document.addEventListener("keydown", (event) => {
       return;
     }
     if (lightboxOpen()) { closeLightbox(); return; }
+    if (typeof window.critiqueModalOpen === "function" && window.critiqueModalOpen()) {
+      window.closeCritiqueModal();
+      return;
+    }
     if (!document.getElementById("detail-overlay").classList.contains("hidden")) { closeDetail(); return; }
     if (!document.getElementById("upload-overlay").classList.contains("hidden")) closeUpload();
     return;
@@ -211,6 +235,7 @@ document.querySelectorAll(".build-tag").forEach((node) => {
     (typeof FRONTEND_BUILD !== "undefined" ? FRONTEND_BUILD : "");
 });
 renderWheel();
+if (typeof window.initCritique === "function") window.initCritique();
 window.lightboxZoom = attachImageZoom(
   document.getElementById("lightbox-stage"),
   document.getElementById("lightbox-image"),

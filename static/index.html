@@ -7,6 +7,7 @@
   <title>美术评价台</title>
   <link rel="stylesheet" href="/static/css/app.css?v=20261023e" />
   <link rel="stylesheet" href="/static/css/judge.css?v=20261022a" />
+  <link rel="stylesheet" href="/static/css/critique.css?v=20261215k" />
 </head>
 <body>
   <section id="auth-view" class="auth">
@@ -47,6 +48,12 @@
         <h2>评分评审</h2>
         <p>看作品原图和 AI 给出的分数与评语，判断分数准不准、评语对不对。不认同就写出你认为正确的结果和原因。</p>
         <div class="entry-stat" id="score-entry-stat"><span>正在统计…</span></div>
+      </button>
+      <button class="entry-card" type="button" id="enter-critique">
+        <div class="entry-icon">语</div>
+        <h2>评语生成</h2>
+        <p>上传一张作品图，勾选后台启用的豆包、GPT、Gemini 等模型一键生成 Markdown 评语，支持多模型切换对比、历史回看与简评。</p>
+        <div class="entry-stat" id="critique-entry-stat"><span>正在加载模型…</span></div>
       </button>
       <button class="entry-card warm closed" type="button" id="enter-generate" aria-disabled="true">
         <div class="entry-icon">图</div>
@@ -92,6 +99,103 @@
       <div class="empty hidden" id="score-empty">暂时没有已评分的作品。请让管理员在后台上传评分图库。</div>
     </main>
   </section>
+
+  <section id="critique-view" class="shell hidden">
+    <header>
+      <div class="header-left">
+        <button class="back-btn" type="button" data-back="critique">返回</button>
+        <div>
+          <div class="chip" id="critique-user-chip">未登录</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="ghost" id="critique-refresh" type="button">刷新</button>
+      </div>
+    </header>
+    <main class="critique-shell">
+      <div class="critique-topbar">
+        <div class="critique-tabs">
+          <button type="button" class="on" data-critique-tab="compose">上传生成</button>
+          <button type="button" data-critique-tab="history">历史记录 (<span id="critique-history-count">0</span>)</button>
+        </div>
+        <div class="critique-filter-wrap" id="critique-filter-wrap">
+          <button type="button" class="critique-filter-btn" id="critique-filter-btn" aria-expanded="false" aria-haspopup="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <span id="critique-filter-label">筛选模型</span>
+          </button>
+          <div class="critique-filter-menu hidden" id="critique-filter-menu" role="menu">
+            <div class="critique-filter-head">
+              <span>按模型筛选</span>
+              <button type="button" class="critique-link-btn" id="critique-filter-reset">全部</button>
+            </div>
+            <div class="critique-filter-options" id="critique-filter-options"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="critique-compose-panel">
+        <div class="critique-composer">
+          <div class="critique-dropzone" id="critique-dropzone">
+            <input type="file" id="critique-file" accept="image/*" />
+            <img id="critique-preview" class="hidden" alt="作品预览" />
+            <div class="dz-hint" id="critique-dz-hint">
+              <strong>上传作品图片</strong><br />点击或拖拽 · 自动压缩 ≤1MB
+            </div>
+            <div class="dz-name hidden" id="critique-dz-name"></div>
+          </div>
+          <div class="critique-controls">
+            <div class="critique-ctrl-head">
+              <h3>选择模型</h3>
+              <div class="critique-quick-btns">
+                <button type="button" class="critique-link-btn" id="critique-select-all">全选</button>
+                <button type="button" class="critique-link-btn muted" id="critique-clear-all">清空</button>
+              </div>
+            </div>
+            <div class="critique-model-list" id="critique-model-list"></div>
+          </div>
+          <div class="critique-submit-col">
+            <button type="button" class="primary btn-gen" id="critique-submit" disabled>评语生成</button>
+            <span class="sub-note" id="critique-submit-note">请先上传作品图片</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="critique-history-panel" class="hidden">
+        <div class="critique-history-grid" id="critique-history-grid"></div>
+        <div class="critique-pager hidden" id="critique-history-pager"></div>
+        <div class="empty hidden" id="critique-history-empty">还没有评语生成记录，去「上传生成」传一张作品试试吧。</div>
+      </div>
+    </main>
+  </section>
+
+  <div id="critique-modal" class="crt-modal hidden" role="dialog" aria-modal="true">
+    <div class="crt-modal-dialog">
+      <div class="crt-modal-head">
+        <div class="crt-modal-head-left">
+          <h2 id="crt-modal-title">作品评语</h2>
+          <span id="crt-modal-status" class="critique-status"></span>
+          <span id="crt-modal-time" class="crt-modal-time"></span>
+        </div>
+        <div class="crt-modal-head-actions">
+          <button type="button" class="ghost crt-btn-danger" id="crt-modal-delete">删除记录</button>
+          <button type="button" class="ghost" id="crt-modal-close">关闭</button>
+        </div>
+      </div>
+      <div class="crt-modal-body">
+        <div class="crt-art-pane">
+          <div class="crt-art-frame" id="crt-art-frame" title="点击全屏放大原图">
+            <img id="crt-modal-img" alt="作品原图" />
+          </div>
+          <div class="crt-art-caption">点击作品可全屏放大 · 顶部切换不同模型评语</div>
+        </div>
+        <div class="crt-tabs-pane">
+          <div class="crt-model-tabs" id="crt-model-tabs"></div>
+          <div class="crt-tab-content" id="crt-tab-content"></div>
+          <div class="crt-fb-bar hidden" id="crt-fb-bar"></div>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <section id="app-view" class="shell hidden">
     <header>
@@ -238,9 +342,11 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/js/core.js?v=20261022a"></script>
+  <script src="/static/js/core.js?v=20261215d"></script>
+  <script src="/static/js/markdown.js?v=20261215d"></script>
+  <script src="/static/js/critique.js?v=20261215k"></script>
   <script src="/static/js/generate.js?v=20261022a"></script>
   <script src="/static/js/judge.js?v=20261023g"></script>
-  <script src="/static/js/boot.js?v=20261022a"></script>
+  <script src="/static/js/boot.js?v=20261215d"></script>
 </body>
 </html>

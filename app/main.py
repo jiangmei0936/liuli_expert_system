@@ -19,6 +19,8 @@ from starlette.middleware.gzip import GZipMiddleware
 
 import pillow_heif
 
+from app.critique.routes import admin_router as critique_admin_router
+from app.critique.routes import router as critique_router
 from app.scoring.categories import router as scoring_category_router
 from app.scoring.categories import validate_category
 from app.scoring.routes import router as scoring_service_router
@@ -75,6 +77,7 @@ from app.db import (
     init_db,
     list_items,
     list_score_items,
+    list_source_scores,
     list_users,
     public_user,
     reset_interrupted_scoring,
@@ -83,7 +86,7 @@ from app.db import (
     score_reviews_by_user,
     score_reviews_for_item,
     score_reviews_of_user,
-    latest_review_day_before,
+    score_reviews_before_day,
     score_reviews_on_day,
     score_reviews_since,
     set_user_disabled,
@@ -91,6 +94,7 @@ from app.db import (
     update_user_password,
     upsert_evaluation,
     upsert_score_review,
+    upsert_source_score,
 )
 from app.review_quota import (
     DAILY_TOTAL,
@@ -134,6 +138,8 @@ app.include_router(training_feedback_router)
 app.include_router(training_dataset_router)
 app.include_router(training_job_router)
 app.include_router(training_lifecycle_router)
+app.include_router(critique_router)
+app.include_router(critique_admin_router)
 
 
 class GZipExceptMediaMiddleware(GZipMiddleware):
@@ -402,6 +408,14 @@ def on_startup() -> None:
             training_migration.migrate_current(current_deployment, legacy_offset="+00:00")
     except Exception:
         logger.exception("[Startup] training source migration failed")
+    try:
+        from app.critique.storage import recover_interrupted as recover_interrupted_critiques
+
+        recovered_critiques = recover_interrupted_critiques()
+        if recovered_critiques:
+            logger.info("[Startup] recovered interrupted critique results=%s", recovered_critiques)
+    except Exception:
+        logger.exception("[Startup] failed to recover interrupted critique results")
     start_scoring_workers()
     logger.info("[Startup] scoring workers started")
 
@@ -555,9 +569,8 @@ def api_score_items(request: Request, view: str = "pending", batch_date: Optiona
     rows = [_decorate_score_for_user(item, reviews, brief=True) for item in ready]
     done_rows = [row for row in rows if row["reviewed"]]
 
-    # 按专家最终分数段缺档推送：以上次评分（不含今天）为基准，缺档优先，一天一批
-    base_day = latest_review_day_before(user["id"], date.today().isoformat())
-    used = expert_hist(score_reviews_on_day(user["id"], base_day)) if base_day else expert_hist([])
+    # 按专家累计最终分数段缺档推送：以全部历史（不含今天）为基准，缺档优先，一天一批
+    used = expert_hist(score_reviews_before_day(user["id"], date.today().isoformat()))
     reviewed_today = len(score_reviews_on_day(user["id"], date.today().isoformat()))
     pending_rows, _counts, pushed = pick_pending(
         rows,
@@ -838,14 +851,13 @@ def api_admin_user_summary(user_id: str, _admin: Dict = Depends(require_admin)):
 
 @app.get("/api/admin/quota")
 def api_admin_quota(_admin: Dict = Depends(require_admin)):
-    """每位专家：上次评分（不含今天）的专家最终分数段分布 + 今日推送分布（缺档倾斜）。"""
+    """每位专家：累计（不含今天）的专家最终分数段分布 + 今日推送分布（缺档倾斜）。"""
     today = date.today().isoformat()
     ready_items = [item for item in list_score_items() if item["status"] == "ready"]
     experts = []
     for user in list_users(include_admins=False):
         reviews = score_reviews_by_user(user["id"])
-        base_day = latest_review_day_before(user["id"], today)
-        used = expert_hist(score_reviews_on_day(user["id"], base_day)) if base_day else expert_hist([])
+        used = expert_hist(score_reviews_before_day(user["id"], today))
         _picked, _counts, pushed = pick_pending(
             ready_items, used=used, reviewed=set(reviews.keys())
         )
@@ -855,7 +867,6 @@ def api_admin_quota(_admin: Dict = Depends(require_admin)):
             "used": used,
             "pushed": pushed,
             "pending_count": len(_picked),
-            "base_day": base_day,
         })
     return {"ok": True, "day": today, "experts": experts}
 
@@ -1027,16 +1038,31 @@ def api_admin_score_reviews(
     return {"ok": True, "reviews": rows[:capped], "total": len(rows)}
 
 
+@app.get("/api/admin/source-scores")
+def api_admin_source_scores(_admin: Dict = Depends(require_admin)):
+    """拉取来源分数（image_id/scorer/score_band），供工作台统计与同步。"""
+    rows = list_source_scores()
+    return {"ok": True, "source_scores": rows, "total": len(rows)}
+
+
 @app.post("/api/admin/library/score")
 async def api_admin_upload_score(
     files: List[UploadFile] = File(...),
     batch_date: str = Form(""),
     review_category: str = Form(""),
+    source: str = Form(""),
+    subject: str = Form(""),
+    scorer: str = Form(""),
+    score_band: str = Form(""),
     _admin: Dict = Depends(require_admin),
 ):
-    """上传评分图库：手绘作品原作，逐张送去 AI 评分。画种可选（无画种则留空/未分类）。"""
+    """上传评分图库：手绘作品原作，逐张送去 AI 评分。画种可选；来源分数（source/subject/scorer/score_band）可选。"""
     batch = _normalize_batch_date(batch_date)
     category = validate_category(review_category) or ""
+    src = (source or "").strip()
+    subj = (subject or "").strip()
+    scr = (scorer or "").strip()
+    band = (score_band or "").strip()
     accepted, skipped, errors = [], [], []
     for upload in files:
         filename = Path(upload.filename or "artwork.jpg").name
@@ -1054,8 +1080,13 @@ async def api_admin_upload_score(
                 uploader_user_id=_admin["id"],
                 review_category=category,
                 md5=hashlib.md5(raw).hexdigest(),
+                source=src,
+                subject=subj,
             )
-            accepted.append({"id": item["id"], "name": filename})
+            src_result = None
+            if scr and band:
+                src_result = upsert_source_score(item["id"], scr, band)
+            accepted.append({"id": item["id"], "name": filename, "source_score": src_result})
         except HTTPException as exc:
             errors.append({"name": filename, "error": exc.detail})
         except Exception as exc:
