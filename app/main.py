@@ -90,6 +90,7 @@ from app.db import (
     score_reviews_on_day,
     score_reviews_since,
     set_user_disabled,
+    source_scores_map,
     update_score_item,
     update_user_password,
     upsert_evaluation,
@@ -572,11 +573,13 @@ def api_score_items(request: Request, view: str = "pending", batch_date: Optiona
     # 按专家累计最终分数段缺档推送：以全部历史（不含今天）为基准，缺档优先，一天一批
     used = expert_hist(score_reviews_before_day(user["id"], date.today().isoformat()))
     reviewed_today = len(score_reviews_on_day(user["id"], date.today().isoformat()))
+    source_map = source_scores_map()
     pending_rows, _counts, pushed = pick_pending(
         rows,
         used=used,
         reviewed={row["id"] for row in done_rows},
         reviewed_today=reviewed_today,
+        source_map=source_map,
     )
     if view == "pending":
         visible = pending_rows
@@ -854,12 +857,13 @@ def api_admin_quota(_admin: Dict = Depends(require_admin)):
     """每位专家：累计（不含今天）的专家最终分数段分布 + 今日推送分布（缺档倾斜）。"""
     today = date.today().isoformat()
     ready_items = [item for item in list_score_items() if item["status"] == "ready"]
+    source_map = source_scores_map()
     experts = []
     for user in list_users(include_admins=False):
         reviews = score_reviews_by_user(user["id"])
         used = expert_hist(score_reviews_before_day(user["id"], today))
         _picked, _counts, pushed = pick_pending(
-            ready_items, used=used, reviewed=set(reviews.keys())
+            ready_items, used=used, reviewed=set(reviews.keys()), source_map=source_map
         )
         experts.append({
             "user_id": user["id"],

@@ -46,6 +46,9 @@ REVIEW_CATEGORIES = (
 # 每个专家每天每个类别最多推多少张：评完就等第二天，不让人一口气刷完整库
 REVIEW_DAILY_QUOTA_DEFAULT = 15
 
+# 来源分评分者的优先级（兜底推送用，高者优先）：AI 档推不满时，先按徐澜、再按作业/考试
+SOURCE_SCORER_PRIORITY = ("徐澜", "作业", "考试")
+
 # 联考总分档。高分段与线上 FINE_SCORE_BAND_TABLE 对齐；
 # 50 分以下是弱卷区间，专家只判一档就够，不再往下细分。
 LOW_BAND_LABEL = "50以下"

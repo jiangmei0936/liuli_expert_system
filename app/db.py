@@ -660,6 +660,32 @@ def list_source_scores() -> List[Dict[str, Any]]:
     return [row_to_dict(row) or {} for row in rows]
 
 
+def source_scores_map() -> Dict[str, Tuple[str, str]]:
+    """{image_id: (scorer, score_band)}，供推送兜底用。
+
+    一张图至多一个评分者时直接映射；将来若一张图有多评分者，按 SOURCE_SCORER_PRIORITY
+    保留优先级最高的一位。
+    """
+    from app.config import SOURCE_SCORER_PRIORITY
+
+    with db_session() as conn:
+        rows = conn.execute("SELECT image_id, scorer, score_band FROM source_scores").fetchall()
+    rank_of = {name: i for i, name in enumerate(SOURCE_SCORER_PRIORITY)}
+    result: Dict[str, Tuple[str, str]] = {}
+    best_rank: Dict[str, int] = {}
+    for r in rows:
+        scorer = r["scorer"]
+        if scorer not in rank_of:  # 排除优先级名单外的评分者（如 zeyuan）
+            continue
+        iid = r["image_id"]
+        band = r["score_band"] or ""
+        rank = rank_of[scorer]
+        if iid not in result or rank < best_rank[iid]:
+            result[iid] = (scorer, band)
+            best_rank[iid] = rank
+    return result
+
+
 _SCORE_AI_FIELDS = {"ai_card_json", "ai_score_total", "ai_score_label",
                     "ai_score_band_schema"}
 
